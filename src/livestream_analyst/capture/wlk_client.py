@@ -64,8 +64,17 @@ class WhisperLiveKitClient:
     async def stream(
         self, pcm_chunks: AsyncIterator[bytes]
     ) -> AsyncIterator[list[TranscriptLine]]:
-        """Send PCM audio, yield the updated transcript lines after each server message."""
-        async with websockets.connect(self._connect_url(), max_size=None) as ws:
+        """Send PCM audio, yield the updated transcript lines after each server message.
+
+        `ping_interval=None` disables the client's own liveness ping: this is a
+        local connection where GPU inference can block the server's event loop
+        for well over the default 20s ping timeout, which was otherwise killing
+        the connection mid-transcription even though the server was still alive
+        and making progress.
+        """
+        async with websockets.connect(
+            self._connect_url(), max_size=None, ping_interval=None
+        ) as ws:
 
             async def _sender() -> None:
                 async for chunk in pcm_chunks:
