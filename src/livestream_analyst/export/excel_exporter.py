@@ -14,27 +14,45 @@ from livestream_analyst.orchestrator.state_store import StateStore
 
 logger = logging.getLogger(__name__)
 
-COLUMNS = ["Seq", "Speaker", "Hindi", "English", "Start", "End", "Updated At"]
+COLUMNS = [
+    "Seq", "Speaker", "Hindi", "English", "Start", "End",
+    "Speaker Confidence", "Low Confidence?", "Updated At",
+]
+
+# A derived overlap-ratio proxy (see scripts/apply_wlk_patches.py), not a true
+# model confidence - kept in sync by eye with the dashboard's equivalent
+# AMBIGUOUS_THRESHOLD in web/static/index.html.
+AMBIGUOUS_CONFIDENCE_THRESHOLD = 0.65
 
 
-def export_segments(segments: list[dict[str, Any]], excel_path: str | Path) -> Path:
+def export_segments(
+    segments: list[dict[str, Any]],
+    excel_path: str | Path,
+    speaker_labels: dict[int, str] | None = None,
+) -> Path:
     """Write segments to excel_path atomically.
 
     If excel_path is locked (e.g. open in Excel), falls back to a timestamped
-    sibling file instead of failing the export.
+    sibling file instead of failing the export. `speaker_labels` resolves raw
+    speaker ids to a human-assigned display name (see StateStore.resolve_speaker_aliases);
+    falls back to the raw id when not provided or the id has no alias.
     """
     workbook = openpyxl.Workbook()
     sheet = workbook.active
     sheet.title = "Transcript"
     sheet.append(COLUMNS)
     for seg in segments:
+        speaker = seg.get("speaker")
+        confidence = seg.get("speaker_confidence")
         sheet.append([
             seg.get("seq"),
-            seg.get("speaker"),
+            (speaker_labels or {}).get(speaker, speaker),
             seg.get("text_hi"),
             seg.get("text_en"),
             seg.get("start_ts"),
             seg.get("end_ts"),
+            confidence,
+            "Yes" if confidence is not None and confidence < AMBIGUOUS_CONFIDENCE_THRESHOLD else "",
             seg.get("updated_at"),
         ])
 
@@ -60,6 +78,6 @@ async def run_export_loop(store: StateStore, excel_path: str | Path, interval_se
     while True:
         await asyncio.sleep(interval_seconds)
         try:
-            export_segments(store.all_segments(), excel_path)
+            export_segments(store.all_segments(), excel_path, speaker_labels=store.resolve_speaker_aliases())
         except OSError as exc:
             logger.warning("excel export failed: %s", exc)

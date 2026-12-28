@@ -65,6 +65,252 @@ PATCHES = [
             "a local connection where real data flow already proves liveness."
         ),
     ),
+    Patch(
+        name="0003-speaker-confidence-span-resolution",
+        package="whisperlivekit",
+        relative_path="tokens_alignment.py",
+        old='''    def _speaker_for_span(
+        self,
+        span: Timed,
+        diarization_segments: List[SpeakerSegment],
+        search_start: int,
+    ) -> Tuple[int, int]:
+        """Resolve one timed span to a 1-based speaker using the largest overlap.
+
+        ``search_start`` is a forward-only cursor for chronological input. This
+        keeps a full refresh linear in the number of spans and speaker spans
+        instead of comparing every word with every diarization span.
+        """
+        span_start = span.start
+        span_end = max(span.start, span.end)
+        segment_index = search_start
+
+        while (
+            segment_index < len(diarization_segments)
+            and diarization_segments[segment_index].end <= span_start
+        ):
+            segment_index += 1
+
+        max_overlap = 0.0
+        speaker: Optional[int] = None
+        candidate_index = segment_index
+
+        if span_end > span_start:
+            while (
+                candidate_index < len(diarization_segments)
+                and diarization_segments[candidate_index].start < span_end
+            ):
+                diarization_segment = diarization_segments[candidate_index]
+                overlap = self.intersection_duration(span, diarization_segment)
+                if overlap > max_overlap:
+                    max_overlap = overlap
+                    speaker = diarization_segment.speaker + 1
+                candidate_index += 1
+        elif segment_index < len(diarization_segments):
+            diarization_segment = diarization_segments[segment_index]
+            if diarization_segment.start <= span_start < diarization_segment.end:
+                speaker = diarization_segment.speaker + 1
+
+        # Preserve the previous behavior for an internal diarization gap: text
+        # inside covered stream time stays visible under the default speaker.
+        return (speaker if speaker is not None else 1), segment_index''',
+        new='''    def _speaker_for_span(
+        self,
+        span: Timed,
+        diarization_segments: List[SpeakerSegment],
+        search_start: int,
+    ) -> Tuple[int, float, int]:
+        """Resolve one timed span to a 1-based speaker using the largest overlap.
+
+        ``search_start`` is a forward-only cursor for chronological input. This
+        keeps a full refresh linear in the number of spans and speaker spans
+        instead of comparing every word with every diarization span.
+
+        Also returns a confidence ratio in (0, 1]: winner_overlap / (winner_overlap
+        + runner_up_overlap) from a *different* speaker, 1.0 when no runner-up
+        exists. This is a derived overlap-ratio proxy, not a true model
+        confidence - WhisperLiveKit's diarization backends don't expose one.
+        """
+        span_start = span.start
+        span_end = max(span.start, span.end)
+        segment_index = search_start
+
+        while (
+            segment_index < len(diarization_segments)
+            and diarization_segments[segment_index].end <= span_start
+        ):
+            segment_index += 1
+
+        candidates: List[Tuple[float, int]] = []  # (overlap_duration, raw_speaker_id)
+        candidate_index = segment_index
+
+        if span_end > span_start:
+            while (
+                candidate_index < len(diarization_segments)
+                and diarization_segments[candidate_index].start < span_end
+            ):
+                diarization_segment = diarization_segments[candidate_index]
+                overlap = self.intersection_duration(span, diarization_segment)
+                if overlap > 0:
+                    candidates.append((overlap, diarization_segment.speaker))
+                candidate_index += 1
+        elif segment_index < len(diarization_segments):
+            diarization_segment = diarization_segments[segment_index]
+            if diarization_segment.start <= span_start < diarization_segment.end:
+                candidates.append((0.0, diarization_segment.speaker))
+
+        speaker: Optional[int] = None
+        confidence = 1.0
+        if candidates:
+            best_overlap, best_raw_speaker = max(candidates, key=lambda c: c[0])
+            speaker = best_raw_speaker + 1
+            runner_up_overlap = max(
+                (overlap for overlap, raw_speaker in candidates if raw_speaker != best_raw_speaker),
+                default=0.0,
+            )
+            total = best_overlap + runner_up_overlap
+            confidence = (best_overlap / total) if total > 0 else 1.0
+
+        # Preserve the previous behavior for an internal diarization gap: text
+        # inside covered stream time stays visible under the default speaker.
+        return (speaker if speaker is not None else 1), confidence, segment_index''',
+        description=(
+            "Tracks the runner-up diarization-segment overlap (from a different "
+            "speaker) alongside the winner, deriving a confidence ratio instead "
+            "of silently discarding it. Backend-agnostic: operates on "
+            "SpeakerSegment turn boundaries, not a specific diarization model's "
+            "internals."
+        ),
+    ),
+    Patch(
+        name="0004-speaker-confidence-build-segments-declarations",
+        package="whisperlivekit",
+        relative_path="tokens_alignment.py",
+        old='''        segments: List[Segment] = []
+        pending_tokens: List[ASRToken] = []
+        pending_speaker: Optional[int] = None
+        buffer_parts: List[str] = []''',
+        new='''        segments: List[Segment] = []
+        pending_tokens: List[ASRToken] = []
+        pending_speaker: Optional[int] = None
+        pending_min_confidence: Optional[float] = None
+        buffer_parts: List[str] = []''',
+        description="Adds tracking for the minimum speaker_confidence across a pending token group's constituent spans.",
+    ),
+    Patch(
+        name="0005-speaker-confidence-flush-pending",
+        package="whisperlivekit",
+        relative_path="tokens_alignment.py",
+        old='''        def flush_pending() -> None:
+            nonlocal pending_tokens, pending_speaker
+            if pending_tokens and pending_speaker is not None:
+                segment = self._segment_from_token_group(pending_tokens, pending_speaker)
+                if segment is not None:
+                    segments.append(segment)
+            pending_tokens = []
+            pending_speaker = None''',
+        new='''        def flush_pending() -> None:
+            nonlocal pending_tokens, pending_speaker, pending_min_confidence
+            if pending_tokens and pending_speaker is not None:
+                segment = self._segment_from_token_group(
+                    pending_tokens, pending_speaker, pending_min_confidence
+                )
+                if segment is not None:
+                    segments.append(segment)
+            pending_tokens = []
+            pending_speaker = None
+            pending_min_confidence = None''',
+        description="Passes the tracked minimum confidence through to the emitted segment and resets it per group.",
+    ),
+    Patch(
+        name="0006-speaker-confidence-call-site",
+        package="whisperlivekit",
+        relative_path="tokens_alignment.py",
+        old='''            speaker, search_start = self._speaker_for_span(
+                span,
+                diarization_segments,
+                search_start,
+            )
+            if pending_speaker is not None and speaker != pending_speaker:
+                flush_pending()
+            pending_speaker = speaker
+            pending_tokens.extend(unit)''',
+        new='''            speaker, confidence, search_start = self._speaker_for_span(
+                span,
+                diarization_segments,
+                search_start,
+            )
+            if pending_speaker is not None and speaker != pending_speaker:
+                flush_pending()
+            pending_speaker = speaker
+            pending_min_confidence = (
+                confidence if pending_min_confidence is None else min(pending_min_confidence, confidence)
+            )
+            pending_tokens.extend(unit)''',
+        description="Unpacks the new confidence return value and folds it into the running minimum for the current pending group.",
+    ),
+    Patch(
+        name="0007-speaker-confidence-segment-builder",
+        package="whisperlivekit",
+        relative_path="tokens_alignment.py",
+        old='''    @staticmethod
+    def _segment_from_token_group(tokens: List[ASRToken], speaker: int) -> Optional[Segment]:
+        """Build one output line from consecutive tokens for the same speaker."""
+        segment = PuncSegment.from_tokens(tokens)
+        if segment is not None:
+            segment.speaker = speaker
+            segment.start = min(token.start for token in tokens)
+            segment.end = max(token.end for token in tokens)
+        return segment''',
+        new='''    @staticmethod
+    def _segment_from_token_group(
+        tokens: List[ASRToken], speaker: int, speaker_confidence: Optional[float] = None
+    ) -> Optional[Segment]:
+        """Build one output line from consecutive tokens for the same speaker."""
+        segment = PuncSegment.from_tokens(tokens)
+        if segment is not None:
+            segment.speaker = speaker
+            segment.speaker_confidence = speaker_confidence
+            segment.start = min(token.start for token in tokens)
+            segment.end = max(token.end for token in tokens)
+        return segment''',
+        description="Accepts and sets the new speaker_confidence field when building the output segment.",
+    ),
+    Patch(
+        name="0008-speaker-confidence-segment-field",
+        package="whisperlivekit",
+        relative_path="timed_objects.py",
+        old='''    tokens: Optional[List[ASRToken]] = None
+    translation: Optional[Translation] = None
+
+    @classmethod
+    def from_tokens(''',
+        new='''    tokens: Optional[List[ASRToken]] = None
+    translation: Optional[Translation] = None
+    speaker_confidence: Optional[float] = None
+
+    @classmethod
+    def from_tokens(''',
+        description="Adds the speaker_confidence field to the Segment dataclass.",
+    ),
+    Patch(
+        name="0009-speaker-confidence-to-dict",
+        package="whisperlivekit",
+        relative_path="timed_objects.py",
+        old='''        if self.translation:
+            _dict['translation'] = self.translation
+        if self.detected_language:
+            _dict['detected_language'] = self.detected_language
+        return _dict''',
+        new='''        if self.translation:
+            _dict['translation'] = self.translation
+        if self.detected_language:
+            _dict['detected_language'] = self.detected_language
+        if self.speaker_confidence is not None:
+            _dict['speaker_confidence'] = round(self.speaker_confidence, 3)
+        return _dict''',
+        description="Includes speaker_confidence in the wire-format JSON when set.",
+    ),
 ]
 
 
