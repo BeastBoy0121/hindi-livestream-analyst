@@ -18,3 +18,8 @@ exports/
 .ruff_cache/
 .idea/
 .vscode/
+
+# WhisperLiveKit downloads models into the server's cwd; when launched with
+# the Windows repo dir as cwd (e.g. via `wsl -- wlk ...`), that lands here.
+nllb-200-distilled-600M-ctranslate2/
+*.nemo
