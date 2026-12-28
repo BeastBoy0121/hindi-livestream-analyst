@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Hindi Live-Stream Analyst</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #0f1115; color: #e6e6e6; }
+  header { padding: 1rem 1.5rem; border-bottom: 1px solid #2a2d35; display: flex; align-items: center; gap: 0.75rem; }
+  header h1 { font-size: 1.1rem; margin: 0; font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #3fb950; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 0.5rem 1rem; border-bottom: 1px solid #1c1e24; vertical-align: top; }
+  th { color: #9aa0a6; font-weight: 500; font-size: 0.8rem; text-transform: uppercase; position: sticky; top: 0; background: #0f1115; }
+  .speaker { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; background: #1f6feb33; color: #79c0ff; font-size: 0.8rem; }
+  .hi { color: #e6e6e6; }
+  .en { color: #9aa0a6; font-style: italic; }
+  .ts { color: #666; font-size: 0.8rem; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <h1>Hindi Live-Stream Analyst</h1>
+</header>
+<table>
+  <thead>
+    <tr><th>Speaker</th><th>Hindi</th><th>English</th><th>Time</th></tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+  const rows = document.getElementById("rows");
+  const bySeq = new Map();
+
+  function render() {
+    rows.innerHTML = "";
+    [...bySeq.values()].sort((a, b) => a.seq - b.seq).forEach((seg) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><span class="speaker">${seg.speaker ?? "?"}</span></td>
+        <td class="hi">${seg.text_hi ?? ""}</td>
+        <td class="en">${seg.text_en ?? ""}</td>
+        <td class="ts">${seg.start_ts ?? ""} - ${seg.end_ts ?? ""}</td>`;
+      rows.appendChild(tr);
+    });
+    window.scrollTo(0, document.body.scrollHeight);
+  }
+
+  const source = new EventSource("/stream");
+  source.addEventListener("segments", (event) => {
+    JSON.parse(event.data).forEach((seg) => bySeq.set(seg.seq, seg));
+    render();
+  });
+</script>
+</body>
+</html>
