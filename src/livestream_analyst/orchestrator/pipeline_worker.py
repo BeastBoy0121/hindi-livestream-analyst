@@ -20,13 +20,22 @@ RETRY_BACKOFF_SECONDS = 5
 
 
 async def run_pipeline(config: AppConfig, store: StateStore) -> None:
+    """Keep the capture pipeline alive for the life of the process.
+
+    A live feed will hit stream stalls, dropped connections, and occasional
+    malformed/unexpected messages from WhisperLiveKit - none of those should
+    take down the web dashboard or Excel export running alongside it, so
+    everything except cancellation is logged and retried rather than raised.
+    """
     while True:
         try:
             await _run_once(config, store)
-        except (StreamStalledError, StreamResolutionError, OSError) as exc:
-            logger.warning("pipeline interrupted (%s); retrying in %ss", exc, RETRY_BACKOFF_SECONDS)
         except asyncio.CancelledError:
             raise
+        except (StreamStalledError, StreamResolutionError, OSError) as exc:
+            logger.warning("pipeline interrupted (%s); retrying in %ss", exc, RETRY_BACKOFF_SECONDS)
+        except Exception:
+            logger.exception("unexpected pipeline error; retrying in %ss", RETRY_BACKOFF_SECONDS)
         await asyncio.sleep(RETRY_BACKOFF_SECONDS)
 
 
