@@ -14,9 +14,10 @@ API costs.
 
 This is built in phases; see the plan this was scaffolded from for the full
 rationale and phase breakdown. Status: **Phase 1 — capture, dashboard, Excel
-export** working end-to-end against a test video on a 4GB-VRAM GPU (see
-Known limitations below for the required WhisperLiveKit patches and the
-current real-time factor).
+export** working end-to-end against a test video on a 4GB-VRAM GPU; **Phase 2
+— speaker labelling quality** in progress (see Known limitations below for the
+required WhisperLiveKit patches, the current real-time factor, and the
+speaker-confidence heuristic).
 
 ## Architecture
 
@@ -111,3 +112,20 @@ Copy `config.yaml` and point `stream.url` at a live Hindi YouTube broadcast.
   separate speakers — that needs a source-separation model, out of scope here.
 - Translation/summary "verification" (Phase 4) flags likely issues for human
   review; it does not guarantee correctness.
+- **Speaker confidence is a heuristic, not a true model confidence.** It's the
+  ratio of the winning speaker's diarization-overlap duration to the sum of
+  that and the runner-up speaker's overlap for the same span
+  (`winner / (winner + runner_up)`, 1.0 when no runner-up overlaps at all) —
+  see patches 0003-0009 in `scripts/apply_wlk_patches.py`. Rows below 0.65 are
+  flagged `Low Confidence?` in Excel and shown with a ⚠ in the dashboard
+  (`AMBIGUOUS_THRESHOLD` in `web/static/index.html`); both thresholds are kept
+  in sync by eye, not by shared config. Only present at all when this
+  project's patches are applied — an unpatched WhisperLiveKit server simply
+  omits the field, and we fall back to `None`/raw speaker ids.
+- The dashboard's **Speakers panel** lets you rename a speaker id to a human
+  label, or merge one speaker id into another (for diarization ID drift) via
+  `GET/POST /speakers*`. This is a manual safety net, not automatic drift
+  correction, and resolution happens in a separate `speaker_aliases` table —
+  renaming/merging doesn't rewrite stored segments, so the raw ids in
+  `/stream` are unchanged and the dashboard/Excel export resolve labels at
+  read time.

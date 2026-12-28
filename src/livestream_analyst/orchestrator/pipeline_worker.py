@@ -53,4 +53,5 @@ async def _run_once(config: AppConfig, store: StateStore) -> None:
                     text_en=line.translation,
                     start_ts=line.start,
                     end_ts=line.end,
+                    speaker_confidence=line.speaker_confidence,
                 )

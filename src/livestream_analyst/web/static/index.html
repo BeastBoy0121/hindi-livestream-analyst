@@ -15,6 +15,13 @@
   .hi { color: #e6e6e6; }
   .en { color: #9aa0a6; font-style: italic; }
   .ts { color: #666; font-size: 0.8rem; white-space: nowrap; }
+  tr.ambiguous { background: #4b2f0022; }
+  tr.ambiguous .speaker { background: #bb800033; color: #ffcc66; }
+  #speakers-panel { padding: 0.75rem 1.5rem; border-bottom: 1px solid #2a2d35; }
+  #speakers-panel h2 { font-size: 0.8rem; text-transform: uppercase; color: #9aa0a6; font-weight: 500; margin: 0 0 0.5rem; }
+  .speaker-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; font-size: 0.85rem; }
+  .speaker-row input, .speaker-row select { background: #1c1e24; color: #e6e6e6; border: 1px solid #2a2d35; border-radius: 4px; padding: 0.2rem 0.4rem; }
+  .speaker-row button { background: #1f6feb33; color: #79c0ff; border: none; border-radius: 4px; padding: 0.2rem 0.6rem; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -22,6 +29,10 @@
   <span class="dot"></span>
   <h1>Hindi Live-Stream Analyst</h1>
 </header>
+<section id="speakers-panel">
+  <h2>Speakers</h2>
+  <div id="speaker-rows"></div>
+</section>
 <table>
   <thead>
     <tr><th>Speaker</th><th>Hindi</th><th>English</th><th>Time</th></tr>
@@ -30,14 +41,26 @@
 </table>
 <script>
   const rows = document.getElementById("rows");
+  const speakerRows = document.getElementById("speaker-rows");
   const bySeq = new Map();
+  let speakerAliases = {};
+
+  // Heuristic overlap-ratio proxy from WhisperLiveKit's patched diarization
+  // alignment (see scripts/apply_wlk_patches.py) - not a true model
+  // confidence. Kept in sync by eye with AMBIGUOUS_CONFIDENCE_THRESHOLD in
+  // export/excel_exporter.py.
+  const AMBIGUOUS_THRESHOLD = 0.65;
 
   function render() {
     rows.innerHTML = "";
     [...bySeq.values()].sort((a, b) => a.seq - b.seq).forEach((seg) => {
       const tr = document.createElement("tr");
+      const isAmbiguous = seg.speaker_confidence != null && seg.speaker_confidence < AMBIGUOUS_THRESHOLD;
+      if (isAmbiguous) tr.classList.add("ambiguous");
+      const label = speakerAliases[seg.speaker] ?? `Speaker ${seg.speaker ?? "?"}`;
+      const title = isAmbiguous ? ` title="Low-confidence speaker attribution (heuristic, not a model confidence)"` : "";
       tr.innerHTML = `
-        <td><span class="speaker">${seg.speaker ?? "?"}</span></td>
+        <td><span class="speaker"${title}>${label}${isAmbiguous ? " ⚠" : ""}</span></td>
         <td class="hi">${seg.text_hi ?? ""}</td>
         <td class="en">${seg.text_en ?? ""}</td>
         <td class="ts">${seg.start_ts ?? ""} - ${seg.end_ts ?? ""}</td>`;
@@ -46,10 +69,66 @@
     window.scrollTo(0, document.body.scrollHeight);
   }
 
+  function renderSpeakerPanel() {
+    speakerRows.innerHTML = "";
+    const ids = Object.keys(speakerAliases).map(Number).sort((a, b) => a - b);
+    ids.forEach((id) => {
+      const otherIds = ids.filter((other) => other !== id);
+      const row = document.createElement("div");
+      row.className = "speaker-row";
+      row.innerHTML = `
+        <span class="speaker">${speakerAliases[id]}</span>
+        <input type="text" placeholder="rename to..." class="rename-input" />
+        <button class="rename-btn">Rename</button>
+        <select class="merge-select">
+          <option value="">merge into...</option>
+          ${otherIds.map((other) => `<option value="${other}">${speakerAliases[other]}</option>`).join("")}
+        </select>
+        <button class="merge-btn">Merge</button>`;
+
+      row.querySelector(".rename-btn").addEventListener("click", async () => {
+        const displayName = row.querySelector(".rename-input").value.trim();
+        if (!displayName) return;
+        await fetch(`/speakers/${id}/rename`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ display_name: displayName }),
+        });
+        await refreshSpeakers();
+      });
+
+      row.querySelector(".merge-btn").addEventListener("click", async () => {
+        const into = row.querySelector(".merge-select").value;
+        if (!into) return;
+        await fetch(`/speakers/${id}/merge`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ into: Number(into) }),
+        });
+        await refreshSpeakers();
+      });
+
+      speakerRows.appendChild(row);
+    });
+  }
+
+  async function refreshSpeakers() {
+    const res = await fetch("/speakers");
+    speakerAliases = await res.json();
+    renderSpeakerPanel();
+    render();
+  }
+
+  refreshSpeakers();
+
   const source = new EventSource("/stream");
   source.addEventListener("segments", (event) => {
     JSON.parse(event.data).forEach((seg) => bySeq.set(seg.seq, seg));
     render();
+    const hasNewSpeaker = [...bySeq.values()].some(
+      (seg) => seg.speaker != null && seg.speaker !== -2 && !(seg.speaker in speakerAliases)
+    );
+    if (hasNewSpeaker) refreshSpeakers();
   });
 </script>
 </body>

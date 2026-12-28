@@ -34,3 +34,16 @@ def test_parse_lines_uses_index_as_seq():
     lines = parse_lines([{"text": "one"}, {"text": "two"}])
 
     assert [line.seq for line in lines] == [0, 1]
+
+
+def test_parse_lines_reads_speaker_confidence_when_present():
+    lines = parse_lines([{"text": "one", "speaker_confidence": 0.42}])
+
+    assert lines[0].speaker_confidence == 0.42
+
+
+def test_parse_lines_defaults_speaker_confidence_to_none_when_absent():
+    # An unpatched WhisperLiveKit server never sends this key at all.
+    lines = parse_lines([{"text": "one"}])
+
+    assert lines[0].speaker_confidence is None

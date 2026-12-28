@@ -26,7 +26,17 @@ class StateStore:
                 text_en TEXT,
                 start_ts TEXT,
                 end_ts TEXT,
+                speaker_confidence REAL,
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS speaker_aliases (
+                speaker_id INTEGER PRIMARY KEY,
+                display_name TEXT,
+                merged_into INTEGER
             )
             """
         )
@@ -40,20 +50,22 @@ class StateStore:
         text_en: str | None,
         start_ts: str | None,
         end_ts: str | None,
+        speaker_confidence: float | None = None,
     ) -> None:
         self._conn.execute(
             """
-            INSERT INTO segments (seq, speaker, text_hi, text_en, start_ts, end_ts, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+            INSERT INTO segments (seq, speaker, text_hi, text_en, start_ts, end_ts, speaker_confidence, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
             ON CONFLICT(seq) DO UPDATE SET
                 speaker=excluded.speaker,
                 text_hi=excluded.text_hi,
                 text_en=excluded.text_en,
                 start_ts=excluded.start_ts,
                 end_ts=excluded.end_ts,
+                speaker_confidence=excluded.speaker_confidence,
                 updated_at=excluded.updated_at
             """,
-            (seq, speaker, text_hi, text_en, start_ts, end_ts),
+            (seq, speaker, text_hi, text_en, start_ts, end_ts, speaker_confidence),
         )
         self._conn.commit()
 
@@ -66,6 +78,77 @@ class StateStore:
     def all_segments(self) -> list[dict[str, Any]]:
         rows = self._conn.execute("SELECT * FROM segments ORDER BY seq").fetchall()
         return [dict(row) for row in rows]
+
+    def rename_speaker(self, speaker_id: int, display_name: str) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO speaker_aliases (speaker_id, display_name, merged_into)
+            VALUES (?, ?, NULL)
+            ON CONFLICT(speaker_id) DO UPDATE SET display_name=excluded.display_name
+            """,
+            (speaker_id, display_name),
+        )
+        self._conn.commit()
+
+    def merge_speaker(self, speaker_id: int, into_speaker_id: int) -> None:
+        """Merge ``speaker_id`` into ``into_speaker_id``'s current canonical speaker.
+
+        Resolves ``into_speaker_id`` to its own root first. This keeps most
+        merges one hop, but a chain can still form if a speaker that already
+        has followers is later merged into someone else - `_canonical_speaker_id`
+        walks the full chain at read time, so correctness never depends on
+        merges staying one hop.
+        """
+        aliases_by_id = self._aliases_by_id()
+        target_root = self._canonical_speaker_id(into_speaker_id, aliases_by_id)
+        source_root = self._canonical_speaker_id(speaker_id, aliases_by_id)
+        if source_root == target_root:
+            raise ValueError(f"speaker {speaker_id} is already merged into {target_root}")
+
+        self._conn.execute(
+            """
+            INSERT INTO speaker_aliases (speaker_id, display_name, merged_into)
+            VALUES (?, NULL, ?)
+            ON CONFLICT(speaker_id) DO UPDATE SET merged_into=excluded.merged_into
+            """,
+            (speaker_id, target_root),
+        )
+        self._conn.commit()
+
+    def resolve_speaker_aliases(self) -> dict[int, str]:
+        """Resolved display name for every distinct, non-silence speaker id seen so far."""
+        distinct_ids = [
+            row["speaker"]
+            for row in self._conn.execute(
+                "SELECT DISTINCT speaker FROM segments WHERE speaker IS NOT NULL AND speaker != -2"
+            ).fetchall()
+        ]
+        aliases_by_id = self._aliases_by_id()
+
+        result: dict[int, str] = {}
+        for speaker_id in distinct_ids:
+            canonical_id = self._canonical_speaker_id(speaker_id, aliases_by_id)
+            alias_row = aliases_by_id.get(canonical_id)
+            display_name = alias_row["display_name"] if alias_row and alias_row["display_name"] else None
+            result[speaker_id] = display_name or f"Speaker {canonical_id}"
+        return result
+
+    def _aliases_by_id(self) -> dict[int, sqlite3.Row]:
+        return {
+            row["speaker_id"]: row
+            for row in self._conn.execute("SELECT * FROM speaker_aliases").fetchall()
+        }
+
+    @staticmethod
+    def _canonical_speaker_id(speaker_id: int, aliases_by_id: dict[int, sqlite3.Row]) -> int:
+        current = speaker_id
+        seen: set[int] = set()
+        while current in aliases_by_id and aliases_by_id[current]["merged_into"] is not None:
+            if current in seen:
+                break  # cycle guard; shouldn't happen, merges always resolve to a root
+            seen.add(current)
+            current = aliases_by_id[current]["merged_into"]
+        return current
 
     def close(self) -> None:
         self._conn.close()

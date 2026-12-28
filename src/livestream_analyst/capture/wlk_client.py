@@ -28,6 +28,7 @@ class TranscriptLine:
     start: str | None
     end: str | None
     translation: str | None
+    speaker_confidence: float | None = None
 
 
 def parse_lines(lines_payload: list[dict]) -> list[TranscriptLine]:
@@ -37,6 +38,10 @@ def parse_lines(lines_payload: list[dict]) -> list[TranscriptLine]:
     in-progress line, e.g. before any words have been decoded yet - `.get(key)
     or default` is used rather than `.get(key, default)`, which only applies
     the default when the key is missing.
+
+    `speaker_confidence` is only present against a WhisperLiveKit install with
+    this project's patches applied (see scripts/apply_wlk_patches.py) - it
+    reads as `None` against an unpatched server.
     """
     return [
         TranscriptLine(
@@ -46,6 +51,7 @@ def parse_lines(lines_payload: list[dict]) -> list[TranscriptLine]:
             start=line.get("start"),
             end=line.get("end"),
             translation=line.get("translation"),
+            speaker_confidence=line.get("speaker_confidence"),
         )
         for i, line in enumerate(lines_payload)
     ]
