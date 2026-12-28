@@ -30,6 +30,27 @@ class TranscriptLine:
     translation: str | None
 
 
+def parse_lines(lines_payload: list[dict]) -> list[TranscriptLine]:
+    """Convert WhisperLiveKit's `lines` payload into TranscriptLines.
+
+    `text`/`translation` can be JSON null (not merely absent) for an
+    in-progress line, e.g. before any words have been decoded yet - `.get(key)
+    or default` is used rather than `.get(key, default)`, which only applies
+    the default when the key is missing.
+    """
+    return [
+        TranscriptLine(
+            seq=i,
+            speaker=line.get("speaker"),
+            text=line.get("text") or "",
+            start=line.get("start"),
+            end=line.get("end"),
+            translation=line.get("translation"),
+        )
+        for i, line in enumerate(lines_payload)
+    ]
+
+
 class WhisperLiveKitClient:
     def __init__(self, config: WhisperLiveKitConfig) -> None:
         self.config = config
@@ -61,16 +82,6 @@ class WhisperLiveKitClient:
                     lines = message.get("lines")
                     if not lines:
                         continue
-                    yield [
-                        TranscriptLine(
-                            seq=i,
-                            speaker=line.get("speaker"),
-                            text=line.get("text", ""),
-                            start=line.get("start"),
-                            end=line.get("end"),
-                            translation=line.get("translation"),
-                        )
-                        for i, line in enumerate(lines)
-                    ]
+                    yield parse_lines(lines)
             finally:
                 sender_task.cancel()
