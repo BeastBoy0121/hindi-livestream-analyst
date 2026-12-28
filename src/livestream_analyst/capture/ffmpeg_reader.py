@@ -24,6 +24,12 @@ class FfmpegAudioReader:
 
     Use as an async context manager; iterate `chunks()` for audio data.
     Raises StreamStalledError if no data arrives within `stall_timeout`.
+
+    Reads at the source's native frame rate (`-re`) rather than as fast as
+    ffmpeg can decode: for a genuine live stream this is a no-op (the source
+    is already realtime-paced), but for a VOD it's essential - without it,
+    audio gets fed to WhisperLiveKit many times faster than its ASR can keep
+    up with, so the transcript barely advances no matter how long it runs.
     """
 
     def __init__(self, source_url: str, stall_timeout: float = 15.0) -> None:
@@ -35,6 +41,7 @@ class FfmpegAudioReader:
         self._process = await asyncio.create_subprocess_exec(
             "ffmpeg",
             "-loglevel", "error",
+            "-re",  # read input at its native frame rate
             "-i", self.source_url,
             "-f", "s16le",
             "-ar", str(SAMPLE_RATE),
