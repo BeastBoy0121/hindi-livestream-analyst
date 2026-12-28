@@ -108,6 +108,27 @@ Copy `config.yaml` and point `stream.url` at a live Hindi YouTube broadcast.
   pace with it. Worth revisiting: a smaller Whisper model, `--sortformer-max-speakers`
   tuned down from the 4-speaker default, or accepting growing lag as a known
   limitation for now.
+- **WhisperLiveKit force-closes a session if its transcription backlog
+  doesn't clear within 30 seconds** (`PipelineOverloaded` in `processing_queue.py`,
+  not something this project's patches touch). Given the real-time factor
+  above, a sustained live feed will hit this repeatedly - expect periodic
+  disconnects, not just growing lag, under real continuous use. `pipeline_worker.py`'s
+  retry loop reconnects automatically, but diarization state (and therefore
+  speaker ids) does **not** carry across a reconnect: the same person will
+  get a new speaker id afterward. This is exactly the gap the Speakers panel's
+  manual merge is for.
+- **On a thermally-constrained laptop, check the GPU isn't throttled before
+  trusting any of the above figures.** On the RTX 2050 this was developed
+  against (a Lenovo IdeaPad), sustained full-load inference triggered the
+  laptop's own software thermal slowdown within under a minute, cutting SM
+  clock to ~35% (confirm via `nvidia-smi -q -d TEMPERATURE,CLOCK` -
+  `clocks_event_reasons.active` nonzero and `GPU Max Operating Temp` far
+  below the real `GPU Slowdown Temp`/`Shutdown Temp` means this is happening).
+  This made the backlog disconnects above fire almost immediately instead of
+  after a minute or so. Raising the OEM power/thermal profile (e.g. Lenovo
+  Vantage's performance mode) raised `GPU Max Operating Temp` from 65°C to
+  87°C and fixed it - check for an equivalent setting on your own machine
+  before concluding the GPU itself is too weak for this workload.
 - Overlapping/simultaneous speech is flagged as low-confidence, not split into
   separate speakers — that needs a source-separation model, out of scope here.
 - Translation/summary "verification" (Phase 4) flags likely issues for human
@@ -129,3 +150,12 @@ Copy `config.yaml` and point `stream.url` at a live Hindi YouTube broadcast.
   renaming/merging doesn't rewrite stored segments, so the raw ids in
   `/stream` are unchanged and the dashboard/Excel export resolve labels at
   read time.
+- **Verified against real multi-speaker content** (sampled across an ~102-minute
+  test recording, short real-time-paced windows at several timestamps):
+  diarization correctly distinguished two speakers within a single session,
+  and the confidence heuristic behaved as intended - it stayed at 1.0 for
+  clean single-speaker speech and clear speaker handoffs, but dropped to
+  0.55-0.87 specifically during genuine overlapping/crosstalk speech between
+  the two speakers. Speaker-ID stability *across* a reconnect was not (and,
+  per the point above, cannot be) verified this way - only stability within
+  one continuous session.
