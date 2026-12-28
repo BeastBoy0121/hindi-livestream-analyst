@@ -151,11 +151,15 @@ Copy `config.yaml` and point `stream.url` at a live Hindi YouTube broadcast.
   `/stream` are unchanged and the dashboard/Excel export resolve labels at
   read time.
 - **Verified against real multi-speaker content** (sampled across an ~102-minute
-  test recording, short real-time-paced windows at several timestamps):
-  diarization correctly distinguished two speakers within a single session,
-  and the confidence heuristic behaved as intended - it stayed at 1.0 for
-  clean single-speaker speech and clear speaker handoffs, but dropped to
-  0.55-0.87 specifically during genuine overlapping/crosstalk speech between
-  the two speakers. Speaker-ID stability *across* a reconnect was not (and,
-  per the point above, cannot be) verified this way - only stability within
-  one continuous session.
+  test recording). An initial 11-point scan at short, scattered timestamps
+  only ever caught two speakers overlapping at once, but a targeted
+  180-second window known to contain a denser panel discussion
+  (1:03:00-1:06:00) showed diarization correctly distinguishing **four**
+  distinct speaker ids within a single session. The confidence heuristic
+  behaved as intended throughout both tests - it stayed at 1.0 for clean
+  single-speaker speech and clear speaker handoffs, and dropped (0.50-0.87
+  across the two tests) specifically during genuine overlapping/crosstalk
+  speech, correlating with visibly more garbled ASR text at the lowest
+  scores. Speaker-ID stability *across* a reconnect was not (and, per the
+  point above, cannot be) verified this way - only stability within one
+  continuous session.
