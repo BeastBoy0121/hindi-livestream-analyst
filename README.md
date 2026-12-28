@@ -54,26 +54,26 @@ wlk --host 0.0.0.0 --port 8000 --model medium --language hi --target-language en
     --nllb-backend ctranslate2 --diarization --pcm-input
 ```
 
-**On a 4GB-VRAM card (e.g. RTX 2050), apply these two patches to the venv
-first** — without them the server either OOMs at startup or the connection
-dies mid-transcription every ~1-2 minutes because GPU-bound inference blocks
-the event loop past uvicorn's websocket keepalive deadline, and since
-reconnects restart the video from position 0, the pipeline gets stuck
-re-transcribing only the first ~30-50 seconds forever:
+**On a 4GB-VRAM card (e.g. RTX 2050), apply this project's WhisperLiveKit
+patches to the venv first** — without them the server either OOMs at startup
+or the connection dies mid-transcription every ~1-2 minutes because GPU-bound
+inference blocks the event loop past uvicorn's websocket keepalive deadline,
+and since reconnects restart the video from position 0, the pipeline gets
+stuck re-transcribing only the first ~30-50 seconds forever:
 
-1. In `<venv>/lib/python3.11/site-packages/nllw/core.py`, change both
-   `device = "cuda" if torch.cuda.is_available() else "cpu"` lines to
-   `device = "cpu"`. This keeps NLLB translation off the GPU entirely so
-   Whisper + Sortformer diarization have the VRAM budget to themselves;
-   CTranslate2 is fast enough on CPU for this model size.
-2. In `<venv>/lib/python3.11/site-packages/whisperlivekit/basic_server.py`,
-   add `"ws_ping_interval": None, "ws_ping_timeout": None` to the
-   `uvicorn_kwargs` dict passed to `uvicorn.run(...)`. This disables the
-   server's own websocket keepalive ping (safe for a local connection, where
-   real data flow already proves liveness).
+```bash
+source ~/wlk-venv/bin/activate
+python3 scripts/apply_wlk_patches.py
+```
 
-These are reinstall-fragile (a package upgrade undoes them) — if the pipeline
-starts hanging/disconnecting again after touching the venv, re-check both.
+See `scripts/apply_wlk_patches.py` for exactly what each patch does and why
+(forcing NLLB translation onto CPU to free VRAM; disabling the server's own
+websocket keepalive ping). These edit the installed packages directly, so
+they're reinstall-fragile (a package upgrade undoes them) — re-run the script
+after any `pip install --upgrade`/reinstall of `whisperlivekit` or `nllw`, or
+if the pipeline starts hanging/disconnecting again. The script is idempotent
+and safe to re-run (skips patches already applied, fails loudly if a
+package's code has changed enough that the patch no longer applies cleanly).
 
 Smoke-test with a short local Hindi audio clip before pointing this at a
 live stream.
