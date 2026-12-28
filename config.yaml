@@ -1,0 +1,41 @@
+# Example config. Copy to config.local.yaml and edit; config.local.yaml is gitignored
+# only once you add real stream URLs/paths you don't want in version control.
+
+stream:
+  url: "https://www.youtube.com/watch?v=REPLACE_ME"
+  reresolve_seconds: 300        # re-resolve the HLS URL on this interval
+  stall_timeout_seconds: 15     # restart ffmpeg if no audio for this long
+
+whisperlivekit:
+  host: "localhost"
+  port: 8000
+  language: "hi"
+  target_language: "en"
+  direct_english_translation: false   # if true, use Whisper's own translate task instead of NLLB
+  diarization: true
+  max_speakers: 4
+
+storage:
+  sqlite_path: "./data/livestream_analyst.db"
+
+export:
+  excel_path: "./exports/livestream_notes.xlsx"
+  interval_seconds: 90
+
+web:
+  host: "127.0.0.1"
+  port: 8800
+
+# Phase 3+
+summarization:
+  enabled: false
+  ollama_host: "http://localhost:11434"
+  model: "qwen2.5:3b-instruct"
+  interval_seconds: 45
+
+# Phase 4+
+verification:
+  enabled: false
+  indictrans2_model: "ai4bharat/indictrans2-indic-en-dist-200M"
+  divergence_agree_threshold: 0.75
+  divergence_partial_threshold: 0.5
