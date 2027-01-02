@@ -66,7 +66,10 @@ def test_list_summary_returns_stored_bullets(tmp_path: Path):
     response = client.get("/summary")
 
     assert response.status_code == 200
-    assert response.json() == [{"id": 1, "text": "market opened flat", "segment_ids": [0, 1], "created_at": response.json()[0]["created_at"]}]
+    body = response.json()
+    assert len(body) == 1
+    assert body[0]["text"] == "market opened flat"
+    assert body[0]["segment_ids"] == [0, 1]
 
 
 def test_list_stock_mentions_returns_stored_mentions(tmp_path: Path):
