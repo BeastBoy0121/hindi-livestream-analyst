@@ -5,6 +5,7 @@ Live manifest URLs expire/rotate, so callers should re-resolve periodically
 """
 
 import logging
+from dataclasses import dataclass
 
 import yt_dlp
 
@@ -15,8 +16,20 @@ class StreamResolutionError(RuntimeError):
     pass
 
 
-def resolve_live_audio_url(youtube_url: str) -> str:
-    """Return a direct audio URL (ffmpeg-readable) for a live YouTube broadcast."""
+@dataclass
+class ResolvedStream:
+    url: str
+    is_live: bool
+
+
+def resolve_live_audio_url(youtube_url: str) -> ResolvedStream:
+    """Return a direct audio URL (ffmpeg-readable) for a YouTube broadcast.
+
+    `is_live` tells the caller whether re-resolving naturally lands at the
+    current live edge (true live broadcasts) or always returns the same VOD
+    from its start (a past broadcast/recording) - callers need this to know
+    whether seeking forward on reconnect makes sense at all.
+    """
     ydl_opts = {
         "quiet": True,
         "no_warnings": True,
@@ -45,5 +58,6 @@ def resolve_live_audio_url(youtube_url: str) -> str:
     if not url:
         raise StreamResolutionError(f"yt-dlp returned no stream url for {youtube_url}")
 
-    logger.info("resolved live audio url (is_live=%s)", info.get("is_live"))
-    return url
+    is_live = bool(info.get("is_live"))
+    logger.info("resolved live audio url (is_live=%s)", is_live)
+    return ResolvedStream(url=url, is_live=is_live)

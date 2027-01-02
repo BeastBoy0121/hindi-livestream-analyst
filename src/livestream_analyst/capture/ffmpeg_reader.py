@@ -30,17 +30,24 @@ class FfmpegAudioReader:
     is already realtime-paced), but for a VOD it's essential - without it,
     audio gets fed to WhisperLiveKit many times faster than its ASR can keep
     up with, so the transcript barely advances no matter how long it runs.
+
+    `start_offset_seconds`, when set, seeks the source before reading -
+    callers use this to resume a VOD from where a previous session left off
+    on reconnect, instead of restarting from the beginning every time.
     """
 
-    def __init__(self, source_url: str, stall_timeout: float = 15.0) -> None:
+    def __init__(self, source_url: str, stall_timeout: float = 15.0, start_offset_seconds: float = 0.0) -> None:
         self.source_url = source_url
         self.stall_timeout = stall_timeout
+        self.start_offset_seconds = start_offset_seconds
         self._process: asyncio.subprocess.Process | None = None
 
     async def __aenter__(self) -> Self:
+        seek_args = ["-ss", str(self.start_offset_seconds)] if self.start_offset_seconds > 0 else []
         self._process = await asyncio.create_subprocess_exec(
             "ffmpeg",
             "-loglevel", "error",
+            *seek_args,
             "-re",  # read input at its native frame rate
             "-i", self.source_url,
             "-f", "s16le",
