@@ -47,6 +47,14 @@ def create_app(store: StateStore) -> FastAPI:
     async def list_speakers() -> dict[int, str]:
         return store.resolve_speaker_aliases()
 
+    @app.get("/summary")
+    async def list_summary() -> list[dict]:
+        return store.recent_summary_bullets()
+
+    @app.get("/stock-mentions")
+    async def list_stock_mentions() -> list[dict]:
+        return store.recent_stock_mentions()
+
     @app.post("/speakers/{speaker_id}/rename")
     async def rename_speaker(speaker_id: int, body: RenameSpeakerRequest) -> dict[int, str]:
         store.rename_speaker(speaker_id, body.display_name)

@@ -22,6 +22,9 @@ def resolve_live_audio_url(youtube_url: str) -> str:
         "no_warnings": True,
         "format": "bestaudio/best",
         "noplaylist": True,
+        # Without a JS runtime, yt-dlp can't solve YouTube's "n" challenge and
+        # the resolved URL gets rejected with a 403 from googlevideo.com.
+        "js_runtimes": {"node": {}},
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

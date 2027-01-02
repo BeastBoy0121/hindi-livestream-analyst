@@ -5,6 +5,7 @@ update (see docs/API.md), so a line's position in that list is the stable
 key to upsert against - not an append-only log.
 """
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any, Self
@@ -37,6 +38,37 @@ class StateStore:
                 speaker_id INTEGER PRIMARY KEY,
                 display_name TEXT,
                 merged_into INTEGER
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pipeline_cursors (
+                name TEXT PRIMARY KEY,
+                last_seq INTEGER NOT NULL DEFAULT -1
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS summary_bullets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                text TEXT NOT NULL,
+                segment_ids TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stock_mentions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company TEXT NOT NULL,
+                speaker_id INTEGER,
+                segment_id INTEGER NOT NULL,
+                quote TEXT,
+                source TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
             )
             """
         )
@@ -149,6 +181,61 @@ class StateStore:
             seen.add(current)
             current = aliases_by_id[current]["merged_into"]
         return current
+
+    def get_cursor(self, name: str) -> int:
+        row = self._conn.execute(
+            "SELECT last_seq FROM pipeline_cursors WHERE name = ?", (name,)
+        ).fetchone()
+        return row["last_seq"] if row else -1
+
+    def set_cursor(self, name: str, value: int) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO pipeline_cursors (name, last_seq) VALUES (?, ?)
+            ON CONFLICT(name) DO UPDATE SET last_seq=excluded.last_seq
+            """,
+            (name, value),
+        )
+        self._conn.commit()
+
+    def add_summary_bullet(self, text: str, segment_ids: list[int]) -> None:
+        self._conn.execute(
+            "INSERT INTO summary_bullets (text, segment_ids) VALUES (?, ?)",
+            (text, json.dumps(segment_ids)),
+        )
+        self._conn.commit()
+
+    def recent_summary_bullets(self, limit: int = 200) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM summary_bullets ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        bullets = [dict(row) for row in rows]
+        for bullet in bullets:
+            bullet["segment_ids"] = json.loads(bullet["segment_ids"])
+        return bullets
+
+    def add_stock_mention(
+        self,
+        company: str,
+        speaker_id: int | None,
+        segment_id: int,
+        quote: str | None,
+        source: str,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO stock_mentions (company, speaker_id, segment_id, quote, source)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (company, speaker_id, segment_id, quote, source),
+        )
+        self._conn.commit()
+
+    def recent_stock_mentions(self, limit: int = 500) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM stock_mentions ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
         self._conn.close()

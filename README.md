@@ -41,6 +41,9 @@ yt-dlp/ffmpeg -> WhisperLiveKit (ASR + diarization + translation)
   (`wsl -d Ubuntu -- nvidia-smi` should show your GPU).
 - Python 3.11 or 3.12.
 - `ffmpeg` on PATH (Windows side, for capture).
+- Node.js on PATH (Windows side) — yt-dlp needs a JS runtime to solve
+  YouTube's challenge and resolve a working audio URL; without it, stream
+  resolution intermittently fails with a 403 from googlevideo.com.
 - An NVIDIA GPU — developed against a 4GB VRAM RTX 2050; model sizes in
   `config.yaml` are chosen to fit that budget.
 
