@@ -44,8 +44,25 @@ yt-dlp/ffmpeg -> WhisperLiveKit (ASR + diarization + translation)
 - Node.js on PATH (Windows side) — yt-dlp needs a JS runtime to solve
   YouTube's challenge and resolve a working audio URL; without it, stream
   resolution intermittently fails with a 403 from googlevideo.com.
+- Docker, running the `bgutil-ytdlp-pot-provider` proof-of-origin token
+  server (see below) — as of YouTube's current SABR-only rollout, the
+  `tv`/`web` clients yt-dlp tries by default either 403 outright or return
+  SABR-only formats with no plain playable URL. `player_client=web_embedded`
+  (set in `stream_resolver.py`) still returns a plain HLS manifest ffmpeg can
+  read directly, but needs a PO token to avoid the 403.
 - An NVIDIA GPU — developed against a 4GB VRAM RTX 2050; model sizes in
   `config.yaml` are chosen to fit that budget.
+
+### PO-token provider (for YouTube stream resolution)
+
+```bash
+pip install bgutil-ytdlp-pot-provider  # yt-dlp plugin; talks to the server below
+docker run --name bgutil-provider -d --init -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider
+```
+
+yt-dlp's plugin auto-detects the server at `http://127.0.0.1:4416` with no
+further config. See [Brainicism/bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)
+for details; the HTTP server keeps itself up to date, no manual rebuilds.
 
 ### WhisperLiveKit server (inside WSL2)
 
