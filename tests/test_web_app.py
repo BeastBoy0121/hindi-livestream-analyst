@@ -57,3 +57,26 @@ def test_merge_speaker_already_merged_is_rejected(tmp_path: Path):
     response = client.post("/speakers/2/merge", json={"into": 1})
 
     assert response.status_code == 400
+
+
+def test_list_summary_returns_stored_bullets(tmp_path: Path):
+    client, store = _client(tmp_path)
+    store.add_summary_bullet("market opened flat", [0, 1])
+
+    response = client.get("/summary")
+
+    assert response.status_code == 200
+    assert response.json() == [{"id": 1, "text": "market opened flat", "segment_ids": [0, 1], "created_at": response.json()[0]["created_at"]}]
+
+
+def test_list_stock_mentions_returns_stored_mentions(tmp_path: Path):
+    client, store = _client(tmp_path)
+    store.add_stock_mention(company="Reliance Industries", speaker_id=1, segment_id=0, quote="x", source="dictionary")
+
+    response = client.get("/stock-mentions")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body) == 1
+    assert body[0]["company"] == "Reliance Industries"
+    assert body[0]["source"] == "dictionary"

@@ -101,3 +101,63 @@ def test_merge_speaker_rejects_merging_into_its_own_canonical_speaker(tmp_path: 
 
         with pytest.raises(ValueError):
             store.merge_speaker(2, into_speaker_id=1)
+
+
+def test_cursor_defaults_to_negative_one(tmp_path: Path):
+    with StateStore(tmp_path / "test.db") as store:
+        assert store.get_cursor("entity_extraction") == -1
+
+
+def test_cursor_round_trips_and_can_be_updated(tmp_path: Path):
+    with StateStore(tmp_path / "test.db") as store:
+        store.set_cursor("entity_extraction", 5)
+        assert store.get_cursor("entity_extraction") == 5
+
+        store.set_cursor("entity_extraction", 9)
+        assert store.get_cursor("entity_extraction") == 9
+
+
+def test_summary_bullet_round_trips_segment_ids(tmp_path: Path):
+    with StateStore(tmp_path / "test.db") as store:
+        store.add_summary_bullet("market opened flat", [1, 2, 3])
+
+        bullets = store.recent_summary_bullets()
+        assert len(bullets) == 1
+        assert bullets[0]["text"] == "market opened flat"
+        assert bullets[0]["segment_ids"] == [1, 2, 3]
+
+
+def test_recent_summary_bullets_orders_newest_first(tmp_path: Path):
+    with StateStore(tmp_path / "test.db") as store:
+        store.add_summary_bullet("first", [1])
+        store.add_summary_bullet("second", [2])
+
+        bullets = store.recent_summary_bullets()
+        assert [b["text"] for b in bullets] == ["second", "first"]
+
+
+def test_stock_mention_round_trips(tmp_path: Path):
+    with StateStore(tmp_path / "test.db") as store:
+        store.add_stock_mention(
+            company="Reliance Industries",
+            speaker_id=1,
+            segment_id=4,
+            quote="रिलायंस के शेयर",
+            source="dictionary",
+        )
+
+        mentions = store.recent_stock_mentions()
+        assert len(mentions) == 1
+        assert mentions[0]["company"] == "Reliance Industries"
+        assert mentions[0]["speaker_id"] == 1
+        assert mentions[0]["segment_id"] == 4
+        assert mentions[0]["source"] == "dictionary"
+
+
+def test_recent_stock_mentions_orders_newest_first(tmp_path: Path):
+    with StateStore(tmp_path / "test.db") as store:
+        store.add_stock_mention(company="A", speaker_id=1, segment_id=1, quote=None, source="dictionary")
+        store.add_stock_mention(company="B", speaker_id=1, segment_id=2, quote=None, source="llm")
+
+        mentions = store.recent_stock_mentions()
+        assert [m["company"] for m in mentions] == ["B", "A"]

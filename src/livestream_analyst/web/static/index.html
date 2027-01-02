@@ -22,6 +22,12 @@
   .speaker-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; font-size: 0.85rem; }
   .speaker-row input, .speaker-row select { background: #1c1e24; color: #e6e6e6; border: 1px solid #2a2d35; border-radius: 4px; padding: 0.2rem 0.4rem; }
   .speaker-row button { background: #1f6feb33; color: #79c0ff; border: none; border-radius: 4px; padding: 0.2rem 0.6rem; cursor: pointer; }
+  #summary-panel, #stock-panel { padding: 0.75rem 1.5rem; border-bottom: 1px solid #2a2d35; }
+  #summary-panel h2, #stock-panel h2 { font-size: 0.8rem; text-transform: uppercase; color: #9aa0a6; font-weight: 500; margin: 0 0 0.5rem; }
+  #summary-list { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
+  #summary-list li { padding: 0.25rem 0; font-size: 0.85rem; border-bottom: 1px solid #1c1e24; }
+  #summary-list .cite { color: #666; font-size: 0.75rem; }
+  .source-tag { font-size: 0.7rem; padding: 0.05rem 0.4rem; border-radius: 999px; background: #21262d; color: #9aa0a6; }
 </style>
 </head>
 <body>
@@ -32,6 +38,19 @@
 <section id="speakers-panel">
   <h2>Speakers</h2>
   <div id="speaker-rows"></div>
+</section>
+<section id="summary-panel">
+  <h2>Running Summary</h2>
+  <ul id="summary-list"></ul>
+</section>
+<section id="stock-panel">
+  <h2>Stock Mentions</h2>
+  <table>
+    <thead>
+      <tr><th>Company</th><th>Speaker</th><th>Quote</th><th>Source</th><th>Time</th></tr>
+    </thead>
+    <tbody id="stock-rows"></tbody>
+  </table>
 </section>
 <table>
   <thead>
@@ -119,7 +138,42 @@
     render();
   }
 
+  const summaryList = document.getElementById("summary-list");
+  const stockRows = document.getElementById("stock-rows");
+
+  async function refreshSummary() {
+    const res = await fetch("/summary");
+    const bullets = await res.json();
+    summaryList.innerHTML = "";
+    bullets.forEach((bullet) => {
+      const li = document.createElement("li");
+      li.innerHTML = `${bullet.text} <span class="cite">[seq ${bullet.segment_ids.join(", ")}]</span>`;
+      summaryList.appendChild(li);
+    });
+  }
+
+  async function refreshStockMentions() {
+    const res = await fetch("/stock-mentions");
+    const mentions = await res.json();
+    stockRows.innerHTML = "";
+    mentions.forEach((mention) => {
+      const label = speakerAliases[mention.speaker_id] ?? (mention.speaker_id ?? "?");
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${mention.company}</td>
+        <td><span class="speaker">${label}</span></td>
+        <td class="hi">${mention.quote ?? ""}</td>
+        <td><span class="source-tag">${mention.source}</span></td>
+        <td class="ts">${mention.created_at ?? ""}</td>`;
+      stockRows.appendChild(tr);
+    });
+  }
+
   refreshSpeakers();
+  refreshSummary();
+  refreshStockMentions();
+  setInterval(refreshSummary, 5000);
+  setInterval(refreshStockMentions, 5000);
 
   const source = new EventSource("/stream");
   source.addEventListener("segments", (event) => {

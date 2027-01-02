@@ -38,7 +38,53 @@ def export_segments(
     falls back to the raw id when not provided or the id has no alias.
     """
     workbook = openpyxl.Workbook()
-    sheet = workbook.active
+    _write_transcript_sheet(workbook.active, segments, speaker_labels or {})
+    return _save_workbook(workbook, excel_path)
+
+
+SUMMARY_COLUMNS = ["Id", "Text", "Segment Ids", "Created At"]
+STOCK_MENTION_COLUMNS = ["Id", "Company", "Speaker", "Segment Id", "Quote", "Source", "Created At"]
+
+
+def export_workbook(
+    store: StateStore,
+    excel_path: str | Path,
+    speaker_labels: dict[int, str] | None = None,
+) -> Path:
+    """Write Transcript + Summary + Stock Mentions sheets into one workbook."""
+    labels = speaker_labels if speaker_labels is not None else store.resolve_speaker_aliases()
+
+    workbook = openpyxl.Workbook()
+    _write_transcript_sheet(workbook.active, store.all_segments(), labels)
+
+    summary_sheet = workbook.create_sheet("Summary")
+    summary_sheet.append(SUMMARY_COLUMNS)
+    for bullet in reversed(store.recent_summary_bullets()):
+        summary_sheet.append([
+            bullet.get("id"),
+            bullet.get("text"),
+            ", ".join(str(sid) for sid in bullet.get("segment_ids", [])),
+            bullet.get("created_at"),
+        ])
+
+    mentions_sheet = workbook.create_sheet("Stock Mentions")
+    mentions_sheet.append(STOCK_MENTION_COLUMNS)
+    for mention in reversed(store.recent_stock_mentions()):
+        speaker = mention.get("speaker_id")
+        mentions_sheet.append([
+            mention.get("id"),
+            mention.get("company"),
+            labels.get(speaker, speaker),
+            mention.get("segment_id"),
+            mention.get("quote"),
+            mention.get("source"),
+            mention.get("created_at"),
+        ])
+
+    return _save_workbook(workbook, excel_path)
+
+
+def _write_transcript_sheet(sheet, segments: list[dict[str, Any]], speaker_labels: dict[int, str]) -> None:
     sheet.title = "Transcript"
     sheet.append(COLUMNS)
     for seg in segments:
@@ -46,7 +92,7 @@ def export_segments(
         confidence = seg.get("speaker_confidence")
         sheet.append([
             seg.get("seq"),
-            (speaker_labels or {}).get(speaker, speaker),
+            speaker_labels.get(speaker, speaker),
             seg.get("text_hi"),
             seg.get("text_en"),
             seg.get("start_ts"),
@@ -56,6 +102,8 @@ def export_segments(
             seg.get("updated_at"),
         ])
 
+
+def _save_workbook(workbook: openpyxl.Workbook, excel_path: str | Path) -> Path:
     target = Path(excel_path)
     target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -78,6 +126,6 @@ async def run_export_loop(store: StateStore, excel_path: str | Path, interval_se
     while True:
         await asyncio.sleep(interval_seconds)
         try:
-            export_segments(store.all_segments(), excel_path, speaker_labels=store.resolve_speaker_aliases())
+            export_workbook(store, excel_path)
         except OSError as exc:
             logger.warning("excel export failed: %s", exc)
